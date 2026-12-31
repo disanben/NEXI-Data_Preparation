@@ -1,5 +1,6 @@
 import re
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 import pandas as pd
 from openpyxl.utils import get_column_letter
@@ -167,6 +168,53 @@ def strip_leading_zeros(val: str) -> str:
     if stripped[0] in {",", "."}:
         return f"{sign}0{stripped}"
     return f"{sign}{stripped}"
+
+
+def normalize_amount(val: str) -> str:
+    """
+    Elimina eventuali zeri iniziali; se è presente un separatore decimale (',' o '.'),
+    moltiplica il valore per 100 usando Decimal (evita errori float).
+    Gestisce anche eventuali separatori delle migliaia (es. '1.234,56' o '1,234.56').
+    """
+    s = re.sub(r"\s+", "", clean_str(val))
+    if not s:
+        return ""
+
+    # Nessuna virgola e nessun punto: elimina solo gli eventuali zeri iniziali
+    if "," not in s and "." not in s:
+        return strip_leading_zeros(s)
+
+    if "," in s and "." in s:
+        if s.rfind(",") > s.rfind("."):
+            # Formato europeo: es. 1.234,56 -> 1234.56
+            num_str = s.replace(".", "").replace(",", ".")
+        else:
+            # Formato US: es. 1,234.56 -> 1234.56
+            num_str = s.replace(",", "")
+    elif "," in s:
+        if s.count(",") > 1:
+            # Più virgole senza punto: separatori delle migliaia (es. 1,234,567)
+            return strip_leading_zeros(s.replace(",", ""))
+        # Singola virgola: separatore decimale (es. 12,50 -> 12.50)
+        num_str = s.replace(",", ".")
+    else:
+        if s.count(".") > 1:
+            # Più punti senza virgola: separatori delle migliaia (es. 1.234.567)
+            return strip_leading_zeros(s.replace(".", ""))
+        # Singolo punto: separatore decimale (es. 12.50)
+        num_str = s
+
+    try:
+        num = Decimal(num_str) * Decimal("100")
+    except InvalidOperation:
+        # Se non è un numero valido (es. testo o '-'), preserva il valore senza zeri iniziali
+        return strip_leading_zeros(s)
+
+    if num == 0:
+        return "0"
+    if num == num.to_integral_value():
+        return str(int(num))
+    return format(num.normalize(), "f")
 
 
 def classify_from_description(description: str) -> tuple[str, str]:
@@ -350,27 +398,29 @@ def apply_step2_rules(
         if tx_type_derived:
             result.iat[row_idx, col_pos["Transaction type"]] = tx_type_derived
 
-        # 5) DE4   Transaction amount & 6) DE5   Settlement amount: da DE4 senza zeri iniziali
+        # 5) DE4   Transaction amount & 6) DE5   Settlement amount:
+        # elimina zeri a sinistra; se presente separatore decimale moltiplica per 100
         if has_de4:
-            de4_clean = strip_leading_zeros(get_input_value(raw_row, col_lookup, "DE4"))
-            if de4_clean:
-                result.iat[row_idx, col_pos["DE4   Transaction amount"]] = de4_clean
-                result.iat[row_idx, col_pos["DE5   Settlement amount"]] = de4_clean
+            de4_norm = normalize_amount(get_input_value(raw_row, col_lookup, "DE4"))
+            if de4_norm:
+                result.iat[row_idx, col_pos["DE4   Transaction amount"]] = de4_norm
+                result.iat[row_idx, col_pos["DE5   Settlement amount"]] = de4_norm
         else:
             for amt_col in ("DE4   Transaction amount", "DE5   Settlement amount"):
                 cur_val = clean_str(result.iat[row_idx, col_pos[amt_col]])
                 if cur_val:
-                    result.iat[row_idx, col_pos[amt_col]] = strip_leading_zeros(cur_val)
+                    result.iat[row_idx, col_pos[amt_col]] = normalize_amount(cur_val)
 
-        # 7) DE6   Cardholder billing amount: da DE6 senza zeri iniziali
+        # 7) DE6   Cardholder billing amount:
+        # elimina zeri a sinistra; se presente separatore decimale moltiplica per 100
         if has_de6:
-            de6_clean = strip_leading_zeros(get_input_value(raw_row, col_lookup, "DE6"))
-            if de6_clean:
-                result.iat[row_idx, col_pos["DE6   Cardholder billing amount"]] = de6_clean
+            de6_norm = normalize_amount(get_input_value(raw_row, col_lookup, "DE6"))
+            if de6_norm:
+                result.iat[row_idx, col_pos["DE6   Cardholder billing amount"]] = de6_norm
         else:
             cur_de6 = clean_str(result.iat[row_idx, col_pos["DE6   Cardholder billing amount"]])
             if cur_de6:
-                result.iat[row_idx, col_pos["DE6   Cardholder billing amount"]] = strip_leading_zeros(cur_de6)
+                result.iat[row_idx, col_pos["DE6   Cardholder billing amount"]] = normalize_amount(cur_de6)
 
         # 8) DE26  Card Acceptor Business Code (MCC):
         # La derivazione da DESCRIPTION sovrascrive un eventuale valore/carattere presente.
