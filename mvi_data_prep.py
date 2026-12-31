@@ -8,8 +8,8 @@ from openpyxl.utils import get_column_letter
 # ==============================================================================
 # CONFIGURAZIONE PERCORSI (relativi)
 # ==============================================================================
-INPUT_DIR = Path(r"..\02-TEST\408\MC")
-OUTPUT_DIR = Path(r"..\02-TEST\OUT")
+INPUT_DIR = Path(r"..\00-TEST\408\MC")
+OUTPUT_DIR = Path(r"..\00-TEST\OUT")
 
 # ==============================================================================
 # TRACCIATO FISSO DI OUTPUT (ordine e nomi esatti delle 70 colonne)
